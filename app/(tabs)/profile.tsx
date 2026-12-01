@@ -116,6 +116,7 @@ export default function ProfileScreen() {
     {
       icon: 'lock-closed-outline',
       label: 'Cambiar contraseña',
+      role: 'admin',
       onPress: () => router.push('/changePassword'),
     },
     {

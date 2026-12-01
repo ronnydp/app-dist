@@ -45,6 +45,7 @@ export default function MenuOptions() {
     {
       icon: 'lock-closed-outline',
       label: 'Cambiar contraseña',
+      role: 'admin',
       onPress: () => router.push('/changePassword')
     },
     // {

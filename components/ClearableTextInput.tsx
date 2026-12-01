@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React from 'react';
-import { StyleSheet, TextInput, TextInputProps, TouchableOpacity, View } from 'react-native';
+import { Platform, StyleSheet, TextInput, TextInputProps, TouchableOpacity, View } from 'react-native';
 
 type State = { isFocused: boolean };
 
@@ -44,7 +44,7 @@ export default class ClearableTextInput extends React.Component<TextInputProps, 
     }
     const isNumeric = ['numeric', 'number-pad', 'decimal-pad', 'phone-pad'].includes(rest.keyboardType ?? '');
     const isPassword = rest.secureTextEntry || rest.textContentType === 'password' || rest.textContentType === 'newPassword';
-    const showClear = !isNumeric && !isPassword && this.state.isFocused && !!value && editable !== false;
+    const showClear = Platform.OS !== 'web' && !isNumeric && !isPassword && this.state.isFocused && !!value && editable !== false;
 
     return (
       <View style={wrapperStyle}>
@@ -54,7 +54,7 @@ export default class ClearableTextInput extends React.Component<TextInputProps, 
           value={value}
           editable={editable}
           multiline={multiline}
-          style={[inputStyle, showClear && styles.withClear]}
+          style={[inputStyle, Platform.OS === 'web' && styles.webInput, showClear && styles.withClear]}
           onFocus={(e) => {
             this.setState({ isFocused: true });
             onFocus?.(e);
@@ -79,6 +79,7 @@ export default class ClearableTextInput extends React.Component<TextInputProps, 
 }
 
 const styles = StyleSheet.create({
+  webInput: { outlineWidth: 0 },
   withClear: { paddingRight: 28 },
   clearButton: {
     position: 'absolute',

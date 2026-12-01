@@ -67,7 +67,7 @@ function RootNavigator() {
   ]);
   const colorScheme = useColorScheme();
   const showSessionMenu = !hiddenSessionMenuRoutes.has(pathname);
-  const { session, isLoading } = useAuth()
+  const { session, role, isLoading } = useAuth()
   
   if (isLoading) {
       return (
@@ -230,16 +230,18 @@ function RootNavigator() {
               headerTintColor: "#fff",
             }}
           />
-          <Stack.Screen
-            name="changePassword"
-            options={{
-              presentation: "modal",
-              title: "Cambiar contraseña",
-              headerStyle: { backgroundColor: BrandColors.primary },
-              headerTitleStyle: { fontWeight: "bold", fontSize: 18 },
-              headerTintColor: "#fff",
-            }}
-          />
+          <Stack.Protected guard={role === "admin"}>
+            <Stack.Screen
+              name="changePassword"
+              options={{
+                presentation: "modal",
+                title: "Cambiar contraseña",
+                headerStyle: { backgroundColor: BrandColors.primary },
+                headerTitleStyle: { fontWeight: "bold", fontSize: 18 },
+                headerTintColor: "#fff",
+              }}
+            />
+          </Stack.Protected>
         </Stack.Protected>
       </Stack>
       <Toast />
