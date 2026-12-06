@@ -864,14 +864,17 @@ export const saveOrderObservation = async (
 };
 
 /**
- * Obtiene el total vendido en la semana actual (lunes a sábado)
+ * Obtiene el total vendido en una semana específica (lunes a sábado)
  * para un vendedor específico, con desglose diario.
+ * @param sellerId - ID del vendedor
+ * @param weekOffset - Desplazamiento de semanas (0 = semana actual, -1 = semana anterior, 1 = siguiente semana)
  */
 export const getWeeklySalesTotal = async (
   sellerId: string,
+  weekOffset: number = 0,
 ): Promise<WeeklySales> => {
   const now = new Date();
-  const { start: startOfWeek, end: endOfWeek } = getWeekBounds(now);
+  const { start: startOfWeek, end: endOfWeek } = getWeekBounds(now, weekOffset);
 
   const startStr = formatLocalDate(startOfWeek);
   const endStr = formatLocalDate(endOfWeek);
@@ -906,12 +909,13 @@ export const getWeeklySalesTotal = async (
 
 /**
  * Obtiene el resumen semanal de TODOS los vendedores (para admin).
+ * @param weekOffset - Desplazamiento de semanas (0 = semana actual, -1 = semana anterior)
  */
-export const getAllSellersWeeklySales = async (): Promise<
-  SellerWeeklySales[]
-> => {
+export const getAllSellersWeeklySales = async (
+  weekOffset: number = 0,
+): Promise<SellerWeeklySales[]> => {
   const now = new Date();
-  const { start: startOfWeek, end: endOfWeek } = getWeekBounds(now);
+  const { start: startOfWeek, end: endOfWeek } = getWeekBounds(now, weekOffset);
 
   const startStr = formatLocalDate(startOfWeek);
   const endStr = formatLocalDate(endOfWeek);

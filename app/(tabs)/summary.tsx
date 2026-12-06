@@ -18,15 +18,26 @@ import {
 } from "../../services/database";
 import { SellerWeeklySales, WeeklySales } from "../../types";
 
-function getWeekRange() {
+function getWeekBoundsForOffset(weekOffset: number = 0) {
   const now = new Date();
-  const day = now.getDay();
+  const baseDate = new Date(now);
+  baseDate.setDate(baseDate.getDate() + weekOffset * 7);
+
+  const day = baseDate.getDay();
   const daysToMonday = day === 0 ? -6 : 1 - day;
-  const year = now.getFullYear();
-  const start = new Date(now);
-  start.setDate(now.getDate() + daysToMonday);
-  const end = new Date(start);
-  end.setDate(start.getDate() + 5);
+  const startOfWeek = new Date(baseDate);
+  startOfWeek.setDate(baseDate.getDate() + daysToMonday);
+  startOfWeek.setHours(0, 0, 0, 0);
+
+  const endOfWeek = new Date(startOfWeek);
+  endOfWeek.setDate(startOfWeek.getDate() + 5);
+
+  return { start: startOfWeek, end: endOfWeek };
+}
+
+function getWeekRange(weekOffset: number = 0) {
+  const { start, end } = getWeekBoundsForOffset(weekOffset);
+  const year = start.getFullYear();
   const fmt = (d: Date) =>
     d.toLocaleDateString("es-ES", { day: "2-digit", month: "short" });
   return `${fmt(start)} - ${fmt(end)}, ${year}`;
@@ -35,6 +46,57 @@ function getWeekRange() {
 function getTodayKey() {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function canGoToNextWeek(weekOffset: number): boolean {
+  if (weekOffset >= 0) return false;
+  const { start } = getWeekBoundsForOffset(weekOffset + 1);
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  return start <= now;
+}
+
+function WeekSelector({
+  weekOffset,
+  onWeekChange,
+}: {
+  weekOffset: number;
+  onWeekChange: (offset: number) => void;
+}) {
+  const canGoBack = weekOffset < 0 || weekOffset === 0;
+  const canGoForward = canGoToNextWeek(weekOffset);
+
+  return (
+    <View style={styles.weekSelectorContainer}>
+      <TouchableOpacity
+        disabled={!canGoBack}
+        onPress={() => onWeekChange(weekOffset - 1)}
+        style={[styles.weekNavButton, !canGoBack && styles.weekNavButtonDisabled]}
+      >
+        <Ionicons
+          name="chevron-back"
+          size={24}
+          color={canGoBack ? BrandColors.primary : "#d1d5db"}
+        />
+      </TouchableOpacity>
+
+      <View style={styles.weekRangeContainer}>
+        <Text style={styles.weekRange}>{getWeekRange(weekOffset)}</Text>
+      </View>
+
+      <TouchableOpacity
+        disabled={!canGoForward}
+        onPress={() => onWeekChange(weekOffset + 1)}
+        style={[styles.weekNavButton, !canGoForward && styles.weekNavButtonDisabled]}
+      >
+        <Ionicons
+          name="chevron-forward"
+          size={24}
+          color={canGoForward ? BrandColors.primary : "#d1d5db"}
+        />
+      </TouchableOpacity>
+    </View>
+  );
 }
 
 function DailyBars({ daily }: { daily: WeeklySales["daily"] }) {
@@ -95,12 +157,12 @@ function SellerCollapsibleCard({ seller }: { seller: SellerWeeklySales }) {
       >
         <View style={styles.sellerHeaderBlock}>
           <View style={styles.sellerHeader}>
-          <View style={styles.sellerInfo}>
-            <View style={styles.sellerNameRow}>
-              <Ionicons name="person" size={18} color={BrandColors.primary} />
-              <Text style={styles.sellerName}>{seller.sellerName}</Text>
+            <View style={styles.sellerInfo}>
+              <View style={styles.sellerNameRow}>
+                <Ionicons name="person" size={18} color={BrandColors.primary} />
+                <Text style={styles.sellerName}>{seller.sellerName}</Text>
+              </View>
             </View>
-          </View>
 
             <View style={styles.sellerTodayBlock}>
               <Text style={styles.sellerTodayLabel}>Hoy</Text>
@@ -167,10 +229,10 @@ export default function SummaryScreen() {
   const { role } = useAuth();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [weekOffset, setWeekOffset] = useState(0);
   const [mySales, setMySales] = useState<WeeklySales | null>(null);
   const [allSellers, setAllSellers] = useState<SellerWeeklySales[]>([]);
 
-  const weekRange = useMemo(() => getWeekRange(), []);
   const todayKey = useMemo(() => getTodayKey(), []);
 
   const loadData = useCallback(async () => {
@@ -178,12 +240,12 @@ export default function SummaryScreen() {
     setError(null);
     try {
       if (role === "admin" || role === "supervisor") {
-        const data = await getAllSellersWeeklySales();
+        const data = await getAllSellersWeeklySales(weekOffset);
         setAllSellers(data);
       } else {
         const session = await authService.getSession();
         if (session?.user?.id) {
-          const data = await getWeeklySalesTotal(session.user.id);
+          const data = await getWeeklySalesTotal(session.user.id, weekOffset);
           setMySales(data);
         } else {
           setError("No hay sesión activa");
@@ -196,7 +258,7 @@ export default function SummaryScreen() {
     } finally {
       setLoading(false);
     }
-  }, [role]);
+  }, [role, weekOffset]);
 
   useFocusEffect(
     useCallback(() => {
@@ -265,7 +327,7 @@ export default function SummaryScreen() {
     return (
       <View style={styles.container}>
         <ScrollView contentContainerStyle={styles.content}>
-          <Text style={styles.weekRange}>{weekRange}</Text>
+          <WeekSelector weekOffset={weekOffset} onWeekChange={setWeekOffset} />
 
           <View style={styles.totalCard}>
             <View style={styles.totalIconContainer}>
@@ -288,11 +350,11 @@ export default function SummaryScreen() {
     );
   }
 
-  // Vista admin
+  // Vista admin/supervisor
   return (
     <View style={styles.container}>
       <ScrollView contentContainerStyle={styles.content}>
-        <Text style={styles.weekRange}>{weekRange}</Text>
+        <WeekSelector weekOffset={weekOffset} onWeekChange={setWeekOffset} />
 
         <View style={styles.metricCardsRow}>
           <View style={[styles.metricCard, styles.metricCardPrimary]}>
@@ -383,15 +445,41 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
+  weekSelectorContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    backgroundColor: "#f9fafb",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#e5e7eb",
+  },
+  weekNavButton: {
+    padding: 8,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: 8,
+  },
+  weekNavButtonDisabled: {
+    opacity: 0.5,
+  },
+  weekRangeContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
   pageTitle: {
     fontSize: 22,
     fontWeight: "700",
     color: "#111827",
   },
   weekRange: {
-    fontSize: 16,
+    fontSize: 15,
     color: "#000000",
-    fontWeight: "500",
+    fontWeight: "600",
     textAlign: "center",
   },
   totalCard: {
@@ -700,4 +788,4 @@ const styles = StyleSheet.create({
     textAlign: "center",
     fontWeight: "500",
   },
-}); 
+});
