@@ -4,7 +4,7 @@
     "slug": "app-dist",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon-mikari.png",
+    "icon": "./assets/images/mikari-logo.png",
     "scheme": "appdist",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
