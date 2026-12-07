@@ -4,7 +4,7 @@
     "slug": "app-dist",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/mikari-icon.png",
+    "icon": "./assets/images/icon-mikari.png",
     "scheme": "appdist",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -18,7 +18,7 @@
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#08859b",
-        "foregroundImage": "./assets/images/mikari-icon.png"
+        "foregroundImage": "./assets/images/icon-mikari.png"
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": true,
