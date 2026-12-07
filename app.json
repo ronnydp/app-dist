@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Mikari App",
+    "name": "Mikari",
     "slug": "app-dist",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -24,6 +24,8 @@
       "predictiveBackGestureEnabled": true,
       "package": "com.santairene.mikari",
       "permissions": [
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION"
       ]
@@ -64,6 +66,12 @@
       "eas": {
         "projectId": "d733ee4a-9786-4932-8252-b30163bf2b81"
       }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/d733ee4a-9786-4932-8252-b30163bf2b81"
     }
   }
 }
