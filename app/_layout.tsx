@@ -8,6 +8,7 @@ import { StatusBar } from "expo-status-bar";
 import "react-native-reanimated";
 
 import SessionActionsMenu from "@/components/session-actions-menu";
+import UpdateNotice from "@/components/UpdateNotice";
 import { BrandColors } from "@/constants/theme";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { supabase } from "@/lib/supabase";
@@ -246,6 +247,9 @@ function RootNavigator() {
       </Stack>
       <Toast />
       {showSessionMenu && <SessionActionsMenu />}
+      {!!session && pathname !== "/" && pathname !== "/login" &&
+        pathname !== "/forgot-password" && pathname !== "/reset-password" &&
+        <UpdateNotice key={session.user.id} />}
       <StatusBar style="light" />
     </ThemeProvider>
   )

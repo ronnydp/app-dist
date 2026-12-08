@@ -62,6 +62,7 @@
       "reactCompiler": true
     },
     "extra": {
+      "otaVersion": "1.0.0",
       "router": {},
       "eas": {
         "projectId": "d733ee4a-9786-4932-8252-b30163bf2b81"
@@ -71,7 +72,8 @@
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/d733ee4a-9786-4932-8252-b30163bf2b81"
+      "url": "https://u.expo.dev/d733ee4a-9786-4932-8252-b30163bf2b81",
+      "checkAutomatically": "NEVER"
     }
   }
 }
