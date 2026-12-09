@@ -53,6 +53,7 @@ function RootNavigator() {
     "/login",
     "/",
     "/profile",
+    "/about",
     "/newProduct",
     "/newCustomer",
     "/newOrder",
@@ -231,18 +232,26 @@ function RootNavigator() {
               headerTintColor: "#fff",
             }}
           />
-          <Stack.Protected guard={role === "admin"}>
-            <Stack.Screen
-              name="changePassword"
-              options={{
-                presentation: "modal",
-                title: "Cambiar contraseña",
-                headerStyle: { backgroundColor: BrandColors.primary },
-                headerTitleStyle: { fontWeight: "bold", fontSize: 18 },
-                headerTintColor: "#fff",
-              }}
-            />
-          </Stack.Protected>
+          <Stack.Screen
+            name="changePassword"
+            options={{
+              presentation: "modal",
+              title: "Cambiar contraseña",
+              headerStyle: { backgroundColor: BrandColors.primary },
+              headerTitleStyle: { fontWeight: "bold", fontSize: 18 },
+              headerTintColor: "#fff",
+            }}
+          />
+          <Stack.Screen
+            name="about"
+            options={{
+              presentation: "modal",
+              title: "Acerca de MIKARI",
+              headerStyle: { backgroundColor: BrandColors.primary },
+              headerTitleStyle: { fontWeight: "bold", fontSize: 18 },
+              headerTintColor: "#fff",
+            }}
+          />
         </Stack.Protected>
       </Stack>
       <Toast />

@@ -120,6 +120,11 @@ export default function ProfileScreen() {
       onPress: () => router.push('/changePassword'),
     },
     {
+      icon: 'information-circle-outline',
+      label: 'Acerca de MIKARI',
+      onPress: () => router.push('/about'),
+    },
+    {
       icon: 'log-out-outline',
       label: 'Cerrar sesión',
       onPress: handleLogout,
