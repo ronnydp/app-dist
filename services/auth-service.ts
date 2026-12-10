@@ -13,6 +13,7 @@ export interface AuthSession {
         email: string;
         name: string;
         role: string;
+        is_active: boolean;
     };
     issuedAt: string;
 }
@@ -35,14 +36,33 @@ export const authService = {
         if (error) {
             throw new Error("Credenciales inválidas");
         }
+
+        // Verificar que el usuario existe y está activo
+        const { data: userData, error: userError } = await supabase
+            .from('users')
+            .select('name, role, is_active')
+            .eq('id', data.user?.id || "")
+            .single();
+
+        if (userError || !userData) {
+            throw new Error("Usuario no encontrado");
+        }
+
+        if (!userData.is_active) {
+            // Si el usuario está deshabilitado, hacer logout inmediatamente
+            await supabase.auth.signOut({ scope: "global" }).catch(() => {});
+            throw new Error("Tu cuenta está deshabilitada. Comunícate con el administrador");
+        }
+
         // Save session to async storage
         const session: AuthSession = {
             token: data.session?.access_token || "",
             user: {
                 id: data.user?.id || "",
                 email: data.user?.email || "",
-                name: data.user?.user_metadata?.name || "",
-                role: data.user?.user_metadata?.role || ""
+                name: userData.name || "",
+                role: userData.role || "",
+                is_active: userData.is_active,
             },
             issuedAt: new Date().toISOString()
         };
@@ -73,19 +93,25 @@ export const authService = {
         };
     }
     ,
-    async mapSession(session: Session): Promise<AuthSession> {
+    async mapSession(session: Session): Promise<AuthSession | null> {
         const { data: userData } = await supabase
             .from('users')
-            .select('name, role')
+            .select('name, role, is_active')
             .eq('id', session.user.id)
             .single();
+
+        if (!userData) {
+            return null;
+        }
+
         return {
             token: session.access_token,
             user: {
                 id: session.user.id,
                 email: session.user.email || "",
-                name: userData?.name || "",
-                role: userData?.role || "",
+                name: userData.name || "",
+                role: userData.role || "",
+                is_active: userData.is_active,
             },
             issuedAt: new Date().toISOString()
         }
@@ -173,6 +199,19 @@ export const authService = {
 
             if (session?.user) {
                 const mappedSession = await this.mapSession(session)
+                
+                if (!mappedSession) {
+                    return null;
+                }
+
+                // Verificar si el usuario está activo
+                if (!mappedSession.user.is_active) {
+                    // Si está deshabilitado, hacer logout
+                    await supabase.auth.signOut({ scope: "global" }).catch(() => {});
+                    await AsyncStorage.removeItem(AUTH_SESSION_KEY);
+                    return null;
+                }
+
                 await AsyncStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(mappedSession));
                 return mappedSession;
             }

@@ -7,6 +7,7 @@ type AuthContextType = {
     session: AuthSession | null;
     role: string | undefined;
     isLoading: boolean;
+    isUserDisabled: boolean;
 };
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -14,6 +15,7 @@ export const AuthContext = createContext<AuthContextType | undefined>(undefined)
 export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [session, setSession] = useState<AuthSession | null>(null);
     const [isLoading, setIsLoading] = useState(true);
+    const [isUserDisabled, setIsUserDisabled] = useState(false);
 
     useEffect(() => {
         let isMounted = true;
@@ -40,16 +42,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     email: currentSession.user.email || "",
                     name: currentSession.user.user_metadata?.name || "",
                     role: currentSession.user.user_metadata?.role || "",
+                    is_active: true,
                 },
                 issuedAt: new Date().toISOString(),
             });
+            setIsUserDisabled(false);
             finishInitialization();
 
             setTimeout(() => {
                 void authService.mapSession(currentSession)
                     .then((mappedSession) => {
                         if (isMounted && sessionVersion === currentVersion) {
-                            setSession(mappedSession);
+                            if (!mappedSession) {
+                                setSession(null);
+                                setIsUserDisabled(false);
+                                return;
+                            }
+
+                            // Si el usuario está deshabilitado, marcar pero mantener la sesión para mostrar pantalla
+                            if (!mappedSession.user.is_active) {
+                                setSession(mappedSession);
+                                setIsUserDisabled(true);
+                            } else {
+                                setSession(mappedSession);
+                                setIsUserDisabled(false);
+                            }
                         }
                     })
                     .catch((mapError) => {
@@ -64,6 +81,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             } else if (event === "SIGNED_OUT") {
                 sessionVersion += 1;
                 setSession(null);
+                setIsUserDisabled(false);
                 finishInitialization();
             }
         });
@@ -89,7 +107,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return (
         <AuthContext.Provider
-            value={{ session, role: session?.user?.role, isLoading }}>
+            value={{ session, role: session?.user?.role, isLoading, isUserDisabled }}>
             {children}
         </AuthContext.Provider>
     );

@@ -1,5 +1,4 @@
 import { BrandColors } from '@/constants/theme';
-import { supabase } from '@/lib/supabase';
 import { getOtaVersion } from '@/lib/utils/otaVersion';
 import { useToast } from '@/contexts/ToastsContext';
 import { checkForUpdates } from '@/services/updates';

@@ -66,10 +66,11 @@ function RootNavigator() {
     "/forgot-password",
     "/reset-password",
     "/changePassword",
+    "/disabled-account",
   ]);
   const colorScheme = useColorScheme();
   const showSessionMenu = !hiddenSessionMenuRoutes.has(pathname);
-  const { session, role, isLoading } = useAuth()
+  const { session, role, isLoading, isUserDisabled } = useAuth()
   
   if (isLoading) {
       return (
@@ -79,6 +80,7 @@ function RootNavigator() {
         </View>
       );
     }
+
   return (
     <ThemeProvider
       value={colorScheme === "dark" ? DarkTheme : DefaultTheme}
@@ -90,7 +92,7 @@ function RootNavigator() {
           <Stack.Screen name="login" options={{ headerShown: false }} />
           <Stack.Screen name="forgot-password" options={{ headerShown: false }} />
         </Stack.Protected>
-        <Stack.Protected guard={!!session}>
+        <Stack.Protected guard={!!session && !isUserDisabled}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen
             name="newCustomer"
@@ -253,10 +255,13 @@ function RootNavigator() {
             }}
           />
         </Stack.Protected>
+        <Stack.Protected guard={!!session && isUserDisabled}>
+          <Stack.Screen name="disabled-account" options={{ headerShown: false }} />
+        </Stack.Protected>
       </Stack>
       <Toast />
       {showSessionMenu && <SessionActionsMenu />}
-      {!!session && pathname !== "/" && pathname !== "/login" &&
+      {!!session && pathname !== "/" && pathname !== "/login" && pathname !== "/disabled-account" &&
         pathname !== "/forgot-password" && pathname !== "/reset-password" &&
         <UpdateNotice key={session.user.id} />}
       <StatusBar style="light" />

@@ -1,5 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import * as Updates from 'expo-updates';
+import Constants from 'expo-constants';
+import { getOtaVersion } from '@/lib/utils/otaVersion';
 
 export type UpdateCheckResult = {
   hasUpdate: boolean;
@@ -8,6 +10,31 @@ export type UpdateCheckResult = {
   releaseNotes?: string;
   error?: string;
 };
+
+function parseVersion(version: string): number[] {
+  return version
+    .split('.')
+    .map(part => {
+      const num = parseInt(part, 10);
+      return Number.isNaN(num) ? 0 : num;
+    });
+}
+
+function compareVersions(current: string, available: string): number {
+  const currentParts = parseVersion(current);
+  const availableParts = parseVersion(available);
+  const maxLength = Math.max(currentParts.length, availableParts.length);
+
+  for (let i = 0; i < maxLength; i++) {
+    const currentPart = currentParts[i] || 0;
+    const availablePart = availableParts[i] || 0;
+
+    if (availablePart > currentPart) return 1;
+    if (availablePart < currentPart) return -1;
+  }
+
+  return 0;
+}
 
 export async function checkForUpdates(): Promise<UpdateCheckResult> {
   try {
@@ -40,10 +67,16 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
       };
     }
 
+    const otaVersion = getOtaVersion(Constants.expoConfig?.extra) || Constants.expoConfig?.version || '1.0.0';
+    const availableVersion = data.version;
+
+    const comparisonResult = compareVersions(otaVersion, availableVersion);
+    const hasUpdate = comparisonResult > 0;
+
     return {
-      hasUpdate: true,
-      currentVersion: null,
-      availableVersion: data.version,
+      hasUpdate,
+      currentVersion: otaVersion,
+      availableVersion,
       releaseNotes: data.release_notes,
     };
   } catch (error) {
