@@ -607,8 +607,8 @@ export default function NewOrderScreen() {
           setLoading(false);
           return;
         }
-        if (initialOrder?.status === "in_system") {
-          showToast("El pedido ya fue enviado y no se puede editar", "error");
+        if (initialOrder && initialOrder.status !== "pending") {
+          showToast("El pedido está cerrado y no se puede editar", "error");
           setLoading(false);
           return;
         }

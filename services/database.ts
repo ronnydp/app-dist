@@ -1,6 +1,8 @@
 // services/database.ts
 import { supabase } from "../lib/supabase";
 import { encodeOrderObservation } from "../lib/utils/orderObservation";
+import { orderSaleAmount } from "../lib/utils/orderSales";
+import { addCalendarDays, isInOrderWeek, limaDateKey, orderDateKey, orderWeekBounds } from "../lib/utils/orderDates";
 import {
     Customer,
     NewOrder,
@@ -14,13 +16,6 @@ import {
     User,
     WeeklySales,
 } from "../types";
-
-const formatLocalDate = (date: Date): string => {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-};
 
 const normalizeText = (text: string): string => {
   return text
@@ -641,43 +636,14 @@ export const getOrders = async (params: GetOrdersParams = {}) => {
 export const createOrder = async (order: NewOrder): Promise<Order> => {
   try {
     // 1. Crear el pedido
-    const today = new Date();
-    const dateStr = formatLocalDate(today);
-    
     const { data: newOrder, error: orderError } = await supabase
-      .from("orders")
-      .insert({
-        customer_id: order.customer_id,
-        seller_id: order.seller_id,
-        total: order.total,
-        date: dateStr,
-        note: order.note,
-        status: "pending",
+      .rpc("create_order_with_products", {
+        p_order: { ...order, date: new Date().toISOString() },
       })
-      .select()
       .single();
 
     if (orderError) throw orderError;
-
-    // 2. Crear los productos del pedido
-    const productsList = order.products || [];
-    const productOrders = productsList.map((p) => ({
-      order_id: newOrder.id,
-      product_id: p.product_id,
-      amount: p.amount,
-      unit_price: p.unit_price,
-      sub_total: p.sub_total,
-      /** aqui va presentation_name */
-      presentation_name: p.presentation_name
-    }));
-
-    const { error: productsError } = await supabase
-      .from("product_orders")
-      .insert(productOrders);
-
-    if (productsError) throw productsError;
-
-    return newOrder;
+    return newOrder as Order;
   } catch (error) {
     console.error("Error al crear pedido:", error);
     throw error;
@@ -689,59 +655,8 @@ export const createOrder = async (order: NewOrder): Promise<Order> => {
  */
 export const updateOrder = async (order: UpdateOrder): Promise<void> => {
   try {
-    // 1. Validar que el pedido existe y pertenece al vendedor
-    const { data: existingOrder, error: fetchError } = await supabase
-      .from("orders")
-      .select("id, seller_id, status")
-      .eq("id", order.id)
-      .maybeSingle();
-
-    if (fetchError) throw fetchError;
-    if (!existingOrder || existingOrder.seller_id !== order.seller_id) {
-      throw new Error("Solo el vendedor que creó el pedido puede editarlo");
-    }
-    if (existingOrder.status !== "pending") {
-      throw new Error("El pedido ya fue enviado y no se puede editar");
-    }
-
-    // 2. Actualizar el pedido principal
-    const { error: orderError } = await supabase
-      .from("orders")
-      .update({
-        customer_id: order.customer_id,
-        total: order.total,
-        note: order.note,
-      })
-      .eq("id", order.id)
-      .eq("seller_id", order.seller_id);
-
-    if (orderError) throw orderError;
-
-    // 3. Reemplazar los productos del pedido
-    const { error: deleteProductsError } = await supabase
-      .from("product_orders")
-      .delete()
-      .eq("order_id", order.id);
-
-    if (deleteProductsError) throw deleteProductsError;
-
-    const productsList = order.products || [];
-    if (productsList.length > 0) {
-      const productOrders = productsList.map((p) => ({
-        order_id: order.id,
-        product_id: p.product_id,
-        amount: p.amount,
-        unit_price: p.unit_price,
-        sub_total: p.sub_total,
-        presentation_name: p.presentation_name,
-      }));
-
-      const { error: insertProductsError } = await supabase
-        .from("product_orders")
-        .insert(productOrders);
-
-      if (insertProductsError) throw insertProductsError;
-    }
+    const { error } = await supabase.rpc("update_order_with_products", { p_order: order });
+    if (error) throw error;
   } catch (error) {
     console.error("Error al actualizar pedido:", error);
     throw error;
@@ -749,73 +664,33 @@ export const updateOrder = async (order: UpdateOrder): Promise<void> => {
 };
 
 /** Marca un pedido como enviado al sistema (solo para administradores). */
-export const sendOrderToSystem = async (
+export const changeOrderStatus = async (
   orderId: string,
-  adminId: string,
+  status: Exclude<OrderStatus, "pending" | "cancelled">,
+  discount = 0,
 ): Promise<void> => {
-  const { data: admin, error: adminError } = await supabase
-    .from("users")
-    .select("role")
-    .eq("id", adminId)
-    .maybeSingle();
-
-  if (adminError) throw adminError;
-  if (admin?.role !== "admin") {
-    throw new Error("Solo un administrador puede enviar el pedido al sistema");
-  }
-
   const { data, error } = await supabase
     .from("orders")
-    .update({ status: "in_system" satisfies OrderStatus })
+    .update({ status, discount })
     .eq("id", orderId)
-    .eq("status", "pending")
+    .eq("status", status === "in_system" ? "pending" : "in_system")
     .select("id")
     .maybeSingle();
 
   if (error) throw error;
   if (!data) {
-    throw new Error("El pedido ya fue enviado al sistema o no existe");
+    throw new Error("El pedido cambió de estado, no existe o no tiene permisos");
   }
 };
 
-/**
- * Cancela (elimina) un pedido y sus productos
- */
 export const cancelOrder = async (
   orderId: string,
   sellerId?: string,
 ): Promise<void> => {
   try {
-    // 1. Si se provee sellerId, validar propiedad
-    if (sellerId) {
-      const { data: existingOrder, error: fetchError } = await supabase
-        .from("orders")
-        .select("id, seller_id")
-        .eq("id", orderId)
-        .maybeSingle();
-
-      if (fetchError) throw fetchError;
-      if (!existingOrder || existingOrder.seller_id !== sellerId) {
-        throw new Error("Solo el vendedor que creó el pedido puede cancelarlo");
-      }
-    }
-
-    // 2. Eliminar productos asociados
-    const { error: deleteProductsError } = await supabase
-      .from("product_orders")
-      .delete()
-      .eq("order_id", orderId);
-
-    if (deleteProductsError) throw deleteProductsError;
-
-    // 3. Eliminar el pedido
-    let query = supabase.from("orders").delete().eq("id", orderId);
-    if (sellerId) {
-      query = query.eq("seller_id", sellerId);
-    }
-    const { error: deleteOrderError } = await query;
-
-    if (deleteOrderError) throw deleteOrderError;
+    if (!sellerId) throw new Error("No hay sesión activa");
+    const { error } = await supabase.rpc("cancel_order_with_products", { p_order_id: orderId });
+    if (error) throw error;
   } catch (error) {
     console.error("Error al cancelar pedido:", error);
     throw error;
@@ -835,7 +710,7 @@ export const saveOrderObservation = async (
   try {
     const { data: orderData, error: fetchError } = await supabase
       .from("orders")
-      .select("id, seller_id, note")
+      .select("id, seller_id, note, status")
       .eq("id", orderId)
       .eq("seller_id", sellerId)
       .maybeSingle();
@@ -844,6 +719,7 @@ export const saveOrderObservation = async (
     if (!orderData) {
       throw new Error("No autorizado para observar este pedido");
     }
+    if (orderData.status !== "pending") throw new Error("El pedido está cerrado");
 
     const encodedNote = encodeOrderObservation(
       trimmedObservation,
@@ -874,33 +750,30 @@ export const getWeeklySalesTotal = async (
   weekOffset: number = 0,
 ): Promise<WeeklySales> => {
   const now = new Date();
-  const { start: startOfWeek, end: endOfWeek } = getWeekBounds(now, weekOffset);
-
-  const startStr = formatLocalDate(startOfWeek);
-  const endStr = formatLocalDate(endOfWeek);
+  const bounds = orderWeekBounds(now, weekOffset);
 
   const { data, error } = await supabase
     .from("orders")
-    .select("total, date")
+    .select("total, date, legacy_date_only, status, discount")
     .eq("seller_id", sellerId)
-    .gte("date", startStr)
-    .lte("date", endStr);
+    .neq("status", "rejected")
+    .neq("status", "cancelled")
+    .gte("date", bounds.queryStart)
+    .lt("date", bounds.queryEnd);
 
   if (error) throw error;
 
-  const orders = data || [];
-  const weekTotal = orders.reduce((sum, o) => sum + (o.total || 0), 0);
+  const orders = (data || []).filter((order) => isInOrderWeek(order, bounds));
+  const weekTotal = orders.reduce((sum, o) => sum + orderSaleAmount(o), 0);
 
   const dayNames = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
   const daily: WeeklySales["daily"] = [];
 
   for (let i = 0; i < dayNames.length; i++) {
-    const d = new Date(startOfWeek);
-    d.setDate(startOfWeek.getDate() + i);
-    const dateStr = formatLocalDate(d);
+    const dateStr = addCalendarDays(bounds.startStr, i);
     const dayTotal = orders
-      .filter((o) => o.date?.startsWith(dateStr))
-      .reduce((sum, o) => sum + (o.total || 0), 0);
+      .filter((o) => orderDateKey(o) === dateStr)
+      .reduce((sum, o) => sum + orderSaleAmount(o), 0);
     daily.push({ date: dateStr, dayLabel: dayNames[i], total: dayTotal });
   }
 
@@ -915,23 +788,22 @@ export const getAllSellersWeeklySales = async (
   weekOffset: number = 0,
 ): Promise<SellerWeeklySales[]> => {
   const now = new Date();
-  const { start: startOfWeek, end: endOfWeek } = getWeekBounds(now, weekOffset);
-
-  const startStr = formatLocalDate(startOfWeek);
-  const endStr = formatLocalDate(endOfWeek);
+  const bounds = orderWeekBounds(now, weekOffset);
 
   const { data, error } = await supabase
     .from("orders")
-    .select("id, total, date, seller_id, seller:users!seller_id(id, name)")
-    .gte("date", startStr)
-    .lte("date", endStr);
+    .select("id, total, date, legacy_date_only, status, discount, seller_id, seller:users!seller_id(id, name)")
+    .neq("status", "rejected")
+    .neq("status", "cancelled")
+    .gte("date", bounds.queryStart)
+    .lt("date", bounds.queryEnd);
 
   if (error) {
     console.error("Error fetching orders for sellers weekly sales:", error);
     throw error;
   }
 
-  const orders = data || [];
+  const orders = (data || []).filter((order) => isInOrderWeek(order, bounds));
   
   if (orders.length === 0) {
     return [];
@@ -951,23 +823,21 @@ export const getAllSellersWeeklySales = async (
   }
 
   const dayNames = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
-  const todayStr = formatLocalDate(now);
+  const todayStr = limaDateKey(now);
 
   const result: SellerWeeklySales[] = [];
   for (const [sellerId, { name, orders: sellerOrders }] of sellerMap) {
-    const total = sellerOrders.reduce((sum, o) => sum + (o.total || 0), 0);
+    const total = sellerOrders.reduce((sum, o) => sum + orderSaleAmount(o), 0);
     const daily: WeeklySales["daily"] = [];
     const todayOrderCount = sellerOrders.filter((o) =>
-      o.date?.startsWith(todayStr),
+      orderDateKey(o) === todayStr,
     ).length;
 
     for (let i = 0; i < dayNames.length; i++) {
-      const d = new Date(startOfWeek);
-      d.setDate(startOfWeek.getDate() + i);
-      const dateStr = formatLocalDate(d);
+      const dateStr = addCalendarDays(bounds.startStr, i);
       const dayTotal = sellerOrders
-        .filter((o) => o.date?.startsWith(dateStr))
-        .reduce((sum, o) => sum + (o.total || 0), 0);
+        .filter((o) => orderDateKey(o) === dateStr)
+        .reduce((sum, o) => sum + orderSaleAmount(o), 0);
       daily.push({ date: dateStr, dayLabel: dayNames[i], total: dayTotal });
     }
 
@@ -1111,69 +981,51 @@ export type SellerProfileStats = {
   previousWeekTotal: number;
 };
 
-const getWeekBounds = (date: Date, weekOffset = 0) => {
-  const baseDate = new Date(date);
-  baseDate.setDate(baseDate.getDate() + weekOffset * 7);
-
-  const day = baseDate.getDay();
-  const daysToMonday = day === 0 ? -6 : 1 - day;
-  const startOfWeek = new Date(baseDate);
-  startOfWeek.setDate(baseDate.getDate() + daysToMonday);
-  startOfWeek.setHours(0, 0, 0, 0);
-
-  const endOfWeek = new Date(startOfWeek);
-  endOfWeek.setDate(startOfWeek.getDate() + 5);
-  endOfWeek.setHours(23, 59, 59, 999);
-
-  return {
-    start: startOfWeek,
-    end: endOfWeek,
-    startStr: formatLocalDate(startOfWeek),
-    endStr: formatLocalDate(endOfWeek),
-  };
-};
-
 export const getSellerProfileStats = async (
   sellerId: string,
 ): Promise<SellerProfileStats> => {
   try {
     const now = new Date();
-    const currentWeek = getWeekBounds(now);
-    const previousWeek = getWeekBounds(now, -1);
-    const todayStr = formatLocalDate(now);
+    const currentWeek = orderWeekBounds(now);
+    const previousWeek = orderWeekBounds(now, -1);
+    const todayStr = limaDateKey(now);
 
     const [currentWeekResult, previousWeekResult] = await Promise.all([
       supabase
         .from("orders")
-        .select("total, date")
+        .select("total, date, legacy_date_only, status, discount")
         .eq("seller_id", sellerId)
-        .gte("date", currentWeek.startStr)
-        .lte("date", currentWeek.endStr),
+        .neq("status", "rejected")
+        .neq("status", "cancelled")
+        .gte("date", currentWeek.queryStart)
+        .lt("date", currentWeek.queryEnd),
       supabase
         .from("orders")
-        .select("total")
+        .select("total, date, legacy_date_only, status, discount")
         .eq("seller_id", sellerId)
-        .gte("date", previousWeek.startStr)
-        .lte("date", previousWeek.endStr),
+        .neq("status", "rejected")
+        .neq("status", "cancelled")
+        .gte("date", previousWeek.queryStart)
+        .lt("date", previousWeek.queryEnd),
     ]);
 
     if (currentWeekResult.error) throw currentWeekResult.error;
     if (previousWeekResult.error) throw previousWeekResult.error;
 
-    const currentWeekOrders = currentWeekResult.data || [];
-    const previousWeekOrders = previousWeekResult.data || [];
+    const currentWeekOrders = (currentWeekResult.data || []).filter((order) => isInOrderWeek(order, currentWeek));
+    const previousWeekOrders = (previousWeekResult.data || []).filter((order) => isInOrderWeek(order, previousWeek));
 
     return {
       todayOrderCount: currentWeekOrders.filter((order) =>
-        order.date?.startsWith(todayStr),
+        orderDateKey(order) === todayStr,
       ).length,
       weekOrderCount: currentWeekOrders.length,
       currentWeekTotal: currentWeekOrders.reduce(
-        (sum, order) => sum + (order.total || 0),
+        (sum, order) => sum + orderSaleAmount(order),
         0,
       ),
       previousWeekTotal: previousWeekOrders.reduce(
-        (sum, order) => sum + (order.total || 0),
+        (sum, order) => sum + orderSaleAmount(order),
         0,
       ),
     };

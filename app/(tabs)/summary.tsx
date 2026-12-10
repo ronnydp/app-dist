@@ -17,43 +17,28 @@ import {
   getWeeklySalesTotal,
 } from "../../services/database";
 import { SellerWeeklySales, WeeklySales } from "../../types";
+import { limaDateKey, orderWeekBounds } from "../../lib/utils/orderDates";
 
 function getWeekBoundsForOffset(weekOffset: number = 0) {
-  const now = new Date();
-  const baseDate = new Date(now);
-  baseDate.setDate(baseDate.getDate() + weekOffset * 7);
-
-  const day = baseDate.getDay();
-  const daysToMonday = day === 0 ? -6 : 1 - day;
-  const startOfWeek = new Date(baseDate);
-  startOfWeek.setDate(baseDate.getDate() + daysToMonday);
-  startOfWeek.setHours(0, 0, 0, 0);
-
-  const endOfWeek = new Date(startOfWeek);
-  endOfWeek.setDate(startOfWeek.getDate() + 5);
-
-  return { start: startOfWeek, end: endOfWeek };
+  const { startStr, endStr } = orderWeekBounds(new Date(), weekOffset);
+  return { start: new Date(`${startStr}T12:00:00Z`), end: new Date(`${endStr}T12:00:00Z`) };
 }
 
 function getWeekRange(weekOffset: number = 0) {
   const { start, end } = getWeekBoundsForOffset(weekOffset);
-  const year = start.getFullYear();
+  const year = start.getUTCFullYear();
   const fmt = (d: Date) =>
-    d.toLocaleDateString("es-ES", { day: "2-digit", month: "short" });
+    d.toLocaleDateString("es-ES", { day: "2-digit", month: "short", timeZone: "UTC" });
   return `${fmt(start)} - ${fmt(end)}, ${year}`;
 }
 
 function getTodayKey() {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return limaDateKey(new Date());
 }
 
 function canGoToNextWeek(weekOffset: number): boolean {
   if (weekOffset >= 0) return false;
-  const { start } = getWeekBoundsForOffset(weekOffset + 1);
-  const now = new Date();
-  now.setHours(0, 0, 0, 0);
-  return start <= now;
+  return orderWeekBounds(new Date(), weekOffset + 1).startStr <= getTodayKey();
 }
 
 function WeekSelector({
@@ -101,8 +86,7 @@ function WeekSelector({
 
 function DailyBars({ daily }: { daily: WeeklySales["daily"] }) {
   const maxTotal = Math.max(...daily.map((d) => d.total), 1);
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const todayStr = getTodayKey();
 
   return (
     <View style={styles.dailyContainer}>
@@ -143,8 +127,7 @@ function DailyBars({ daily }: { daily: WeeklySales["daily"] }) {
 function SellerCollapsibleCard({ seller }: { seller: SellerWeeklySales }) {
   const [isOpen, setIsOpen] = useState(false);
   const todayAmount = useMemo(() => {
-    const today = new Date();
-    const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    const todayKey = getTodayKey();
     return seller.daily.find((day) => day.date === todayKey)?.total ?? 0;
   }, [seller.daily]);
 

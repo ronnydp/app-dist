@@ -5,12 +5,14 @@ import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { router, useFocusEffect } from 'expo-router';
 import { createElement, useCallback, useMemo, useState } from 'react';
-import { FlatList, Modal, Platform, SectionList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Platform, SectionList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import AppSearchBar from '../../components/app-search-bar';
 import OrderCard from '../../components/OrderCard';
 import { useDebouncedValue } from '../../hooks/use-debounced-value';
 import { normalizeString } from '../../lib/utils/string';
-import { getOrders, sendOrderToSystem } from '../../services/database';
+import { isCountedOrder, orderSaleAmount, parseOrderDiscount } from '../../lib/utils/orderSales';
+import { limaDateKey, orderDateKey } from '../../lib/utils/orderDates';
+import { getOrders, changeOrderStatus } from '../../services/database';
 import { OrderWithDetails } from '../../types';
 
 const formatDateInputValue = (date: Date) => {
@@ -18,6 +20,11 @@ const formatDateInputValue = (date: Date) => {
     const month = String(date.getMonth() + 1).padStart(2, '0');
     const day = String(date.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
+};
+
+const dateFromCalendarKey = (key: string) => {
+    const [year, month, day] = key.split('-').map(Number);
+    return new Date(year, month - 1, day);
 };
 
 export default function OrderScreen() {
@@ -30,7 +37,12 @@ export default function OrderScreen() {
     const [showDatePicker, setShowDatePicker] = useState(false);
     const [selectedSellerId, setSelectedSellerId] = useState<string | null>(null);
     const [showSellerPicker, setShowSellerPicker] = useState(false);
+    const [statusOrder, setStatusOrder] = useState<OrderWithDetails | null>(null);
+    const [finalStatus, setFinalStatus] = useState<'partial' | 'rejected' | null>(null);
+    const [discountInput, setDiscountInput] = useState('');
+    const [savingStatus, setSavingStatus] = useState(false);
     const {showToast} = useToast();
+    const previewDiscount = statusOrder ? parseOrderDiscount(discountInput, statusOrder.total) : null;
     const canFilterSellers = role === 'admin' || role === 'supervisor';
     const sellerIdFilter = canFilterSellers
         ? undefined
@@ -78,13 +90,8 @@ export default function OrderScreen() {
     // Filtrado optimizado con useMemo
     const ordersMatchingFilters = useMemo(() => {
         let result = orders;
-        const activeDate = selectedDate ?? new Date();
-
-        // Filtro por fecha
-        if (activeDate) {
-            const dateStr = `${activeDate.getFullYear()}-${String(activeDate.getMonth() + 1).padStart(2, '0')}-${String(activeDate.getDate()).padStart(2, '0')}`;
-            result = result.filter(order => order.date.startsWith(dateStr));
-        }
+        const dateStr = selectedDate ? formatDateInputValue(selectedDate) : limaDateKey(new Date());
+        result = result.filter(order => orderDateKey(order) === dateStr);
 
         // Filtro por búsqueda (nombre o código de cliente)
         if (debouncedQuery) {
@@ -102,6 +109,7 @@ export default function OrderScreen() {
     const sellerOrderCounts = useMemo(() => {
         const counts = new Map<string, number>();
         for (const order of ordersMatchingFilters) {
+            if (!isCountedOrder(order)) continue;
             counts.set(order.seller_id, (counts.get(order.seller_id) ?? 0) + 1);
         }
         return counts;
@@ -115,7 +123,7 @@ export default function OrderScreen() {
     const sellerFilterName = selectedSeller?.name || (selectedSellerId ? 'Vendedor seleccionado' : 'Todos los vendedores');
     const sellerFilterCount = selectedSellerId
         ? (sellerOrderCounts.get(selectedSellerId) ?? 0)
-        : ordersMatchingFilters.length;
+        : ordersMatchingFilters.filter(isCountedOrder).length;
 
     const handleDateChange = (event: any, date?: Date) => {
         if (Platform.OS === 'android') {
@@ -134,7 +142,7 @@ export default function OrderScreen() {
     };
 
     const selectToday = () => {
-        setSelectedDate(new Date());
+        setSelectedDate(null);
     };
 
     // Agrupar pedidos filtrados por vendedor
@@ -149,20 +157,42 @@ export default function OrderScreen() {
         return Array.from(groups.values());
     }, [filteredOrders]);
 
+    const handleFinalStatus = async () => {
+        if (!statusOrder || !finalStatus || savingStatus) return;
+        const discount = finalStatus === 'partial' ? parseOrderDiscount(discountInput, statusOrder.total) : 0;
+        if (discount === null) {
+            showToast('Ingresa un descuento válido entre 0 y el total original, con hasta dos decimales', 'error');
+            return;
+        }
+        setSavingStatus(true);
+        try {
+            await changeOrderStatus(statusOrder.id, finalStatus, discount);
+            setStatusOrder(null);
+            showToast('Estado del pedido actualizado', 'success');
+            await loadOrders();
+        } catch (error) {
+            showToast(error instanceof Error ? error.message : 'No se pudo actualizar el pedido', 'error');
+        } finally {
+            setSavingStatus(false);
+        }
+    };
+
     const renderOrder = ({ item }: { item: OrderWithDetails }) => (
         <OrderCard
             item={item}
-            onStatusChange={role === 'admin' && item.status !== 'in_system' ? async () => {
+            onStatusChange={role === 'admin' && item.status === 'pending' ? async () => {
                 try {
-                    if (!session?.user?.id) return;
-                    await sendOrderToSystem(item.id, session.user.id);
-                    setOrders((current) => current.map((order) =>
-                        order.id === item.id ? { ...order, status: 'in_system' } : order
-                    ));
+                    if (!session?.user?.id) throw new Error('No hay sesión activa');
+                    await changeOrderStatus(item.id, 'in_system');
                     showToast('Pedido enviado al sistema', 'success');
-                } catch (error: any) {
-                    showToast(error?.message || 'No se pudo enviar el pedido al sistema', 'error');
+                    await loadOrders();
+                } catch (error) {
+                    showToast(error instanceof Error ? error.message : 'No se pudo enviar el pedido al sistema', 'error');
                 }
+            } : canFilterSellers && item.status === 'in_system' ? () => {
+                setFinalStatus(null);
+                setDiscountInput('');
+                setStatusOrder(item);
             } : undefined}
             onPress={() => router.push({
                 pathname: '/detailOrder',
@@ -174,11 +204,56 @@ export default function OrderScreen() {
     const renderSectionHeader = ({ section }: { section: { title: string; data: OrderWithDetails[] } }) => (
         <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>{section.title}</Text>
-            <Text style={styles.sectionCount}>{section.data.length} pedido{section.data.length !== 1 ? 's' : ''}</Text>
+            <Text style={styles.sectionCount}>{section.data.filter(isCountedOrder).length} pedidos</Text>
         </View>
     );
     return (
         <View style={styles.container}>
+            <Modal visible={!!statusOrder} transparent animationType="fade" onRequestClose={() => {
+                if (!savingStatus) setStatusOrder(null);
+            }}>
+                <View style={styles.modalOverlay}>
+                    <View style={styles.sellerModalCard}>
+                        <Text style={styles.modalTitle}>Cerrar pedido</Text>
+                        <Text style={styles.statusHelp}>Selecciona un estado final. Esta acción no se puede deshacer.</Text>
+                        {(['partial', 'rejected'] as const).map((value) => (
+                            <TouchableOpacity key={value} style={styles.sellerOption} onPress={() => setFinalStatus(value)}
+                                disabled={savingStatus} accessibilityRole="button"
+                                accessibilityState={{ selected: finalStatus === value }}>
+                                <Text style={styles.sellerOptionText}>{value === 'partial' ? 'Parcial' : 'Rechazado'}</Text>
+                                {finalStatus === value && <Ionicons name="checkmark" size={20} color={BrandColors.primary} />}
+                            </TouchableOpacity>
+                        ))}
+                        {statusOrder && finalStatus === 'partial' && (
+                            <View style={styles.discountSection}>
+                                <Text>Total original: S/ {statusOrder.total.toFixed(2)}</Text>
+                                <Text>Importe a descontar</Text>
+                                <TextInput
+                                    style={styles.discountInput}
+                                    value={discountInput}
+                                    onChangeText={setDiscountInput}
+                                    keyboardType="decimal-pad"
+                                    placeholder="0.00"
+                                    accessibilityLabel="Importe a descontar"
+                                    editable={!savingStatus}
+                                />
+                                <Text>Total contabilizado: {previewDiscount === null
+                                    ? '—'
+                                    : `S/ ${orderSaleAmount({ total: statusOrder.total, status: 'partial', discount: previewDiscount }).toFixed(2)}`}</Text>
+                            </View>
+                        )}
+                        <View style={styles.statusActions}>
+                            <TouchableOpacity onPress={() => setStatusOrder(null)} disabled={savingStatus} style={styles.statusCancel}>
+                                <Text>Volver</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity onPress={handleFinalStatus} disabled={!finalStatus || savingStatus}
+                                style={[styles.statusConfirm, (!finalStatus || savingStatus) && { opacity: 0.5 }]}>
+                                {savingStatus ? <ActivityIndicator color="#fff" /> : <Text style={styles.statusConfirmText}>Confirmar</Text>}
+                            </TouchableOpacity>
+                        </View>
+                    </View>
+                </View>
+            </Modal>
             <View style={styles.topFiltersRow}>
                 <AppSearchBar
                     placeholder="Buscar pedidos..."
@@ -191,8 +266,8 @@ export default function OrderScreen() {
                     createElement('input', {
                         type: 'date',
                         'aria-label': 'Seleccionar fecha',
-                        value: formatDateInputValue(selectedDate ?? new Date()),
-                        max: formatDateInputValue(new Date()),
+                        value: selectedDate ? formatDateInputValue(selectedDate) : limaDateKey(new Date()),
+                        max: limaDateKey(new Date()),
                         onChange: (event) => {
                             const [year, month, day] = event.currentTarget.value.split('-').map(Number);
                             if (year && month && day) {
@@ -263,7 +338,7 @@ export default function OrderScreen() {
                                 accessibilityRole="button"
                                 accessibilityState={{ selected: selectedSellerId === null }}
                             >
-                                <Text style={styles.sellerOptionText}>Todos los vendedores ({ordersMatchingFilters.length})</Text>
+                                <Text style={styles.sellerOptionText}>Todos los vendedores ({ordersMatchingFilters.filter(isCountedOrder).length})</Text>
                                 {selectedSellerId === null && <Ionicons name="checkmark" size={20} color={BrandColors.primary} />}
                             </TouchableOpacity>
                             <FlatList
@@ -293,11 +368,11 @@ export default function OrderScreen() {
 
             {Platform.OS !== 'web' && showDatePicker && (
                 <DateTimePicker
-                    value={selectedDate || new Date()}
+                    value={selectedDate || dateFromCalendarKey(limaDateKey(new Date()))}
                     mode="date"
                     display={Platform.OS === 'ios' ? 'spinner' : 'default'}
                     onChange={handleDateChange}
-                    maximumDate={new Date()}
+                    maximumDate={dateFromCalendarKey(limaDateKey(new Date()))}
                 />
             )}
 
@@ -328,6 +403,13 @@ export default function OrderScreen() {
 }
 
 const styles = StyleSheet.create({
+    statusHelp: { color: '#64748b', marginTop: 8, marginBottom: 8 },
+    discountSection: { gap: 8, marginTop: 12 },
+    discountInput: { borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, padding: 10, color: '#111827' },
+    statusActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 20 },
+    statusCancel: { padding: 10 },
+    statusConfirm: { backgroundColor: BrandColors.primary, borderRadius: 8, padding: 10 },
+    statusConfirmText: { color: '#fff', fontWeight: '600' },
     container: {
         flex: 1,
         backgroundColor: '#fff',

@@ -3,6 +3,7 @@ import { BrandColors } from '@/constants/theme';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastsContext';
 import { cancelOrder } from '@/services/database';
+import { orderSaleAmount } from '@/lib/utils/orderSales';
 import { OrderWithDetails } from '@/types';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -27,6 +28,7 @@ function formatOrderDate(value?: string) {
         hour: 'numeric',
         minute: '2-digit',
         hour12: true,
+        timeZone: 'America/Lima',
     }).format(date);
 }
 
@@ -52,7 +54,7 @@ export default function DetailOrderScreen() {
     }, [params.order]);
 
     const isOwner = session?.user?.id === order?.seller_id;
-    const isInSystem = order?.status === 'in_system';
+    const isClosed = order?.status !== 'pending';
 
     const handleConfirmCancel = async () => {
         if (!order) return;
@@ -76,8 +78,8 @@ export default function DetailOrderScreen() {
             showToast('Solo el vendedor que creó el pedido puede editarlo', 'error');
             return;
         }
-        if (isInSystem) {
-            showToast('El pedido ya fue enviado y no se puede editar', 'error');
+        if (isClosed) {
+            showToast('El pedido está cerrado y no se puede editar', 'error');
             return;
         }
         router.push({
@@ -147,9 +149,15 @@ export default function DetailOrderScreen() {
                 </View>
 
                 <View style={styles.totalRow}>
-                    <Text style={styles.totalLabel}>Total del pedido</Text>
+                    <Text style={styles.totalLabel}>{order.status === 'partial' ? 'Total original' : 'Total del pedido'}</Text>
                     <Text style={styles.orderTotal}>{formatMoney(order.total)}</Text>
                 </View>
+                {order.status === 'partial' && (
+                    <>
+                        <SummaryRow label="Importe descontado" value={formatMoney(order.discount)} />
+                        <SummaryRow label="Total contabilizado" value={formatMoney(orderSaleAmount(order))} emphasized />
+                    </>
+                )}
 
                 {order.note ? (
                     <View style={styles.noteCard}>
@@ -159,7 +167,7 @@ export default function DetailOrderScreen() {
                 ) : null}
             </ScrollView>
 
-            {isOwner && !isInSystem ? (
+            {isOwner && !isClosed ? (
                 <View style={styles.actionsBar}>
                     <Pressable
                         style={styles.cancelButton}
@@ -182,8 +190,8 @@ export default function DetailOrderScreen() {
                 <View style={styles.nonOwnerNotice}>
                     <Ionicons name="lock-closed-outline" size={16} color="#64748b" />
                     <Text style={styles.nonOwnerNoticeText}>
-                        {isInSystem
-                            ? 'Pedido enviado al sistema. Ya no se puede editar.'
+                        {isClosed
+                            ? 'Pedido cerrado. Ya no se puede editar ni cancelar.'
                             : 'Solo el vendedor que creó este pedido puede editarlo o cancelarlo.'}
                     </Text>
                 </View>
@@ -192,7 +200,7 @@ export default function DetailOrderScreen() {
             <ConfirmDialog
                 visible={isConfirmCancelVisible}
                 title="Cancelar Pedido"
-                message="¿Estás seguro de que deseas cancelar este pedido? Esta acción no se puede deshacer."
+                message="¿Estás seguro de que deseas cancelar este pedido? Quedará registrado y no se podrá reactivar."
                 confirmText="Sí, cancelar"
                 cancelText="Volver"
                 isLoading={isCanceling}

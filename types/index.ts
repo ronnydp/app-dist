@@ -39,7 +39,7 @@ export interface ProductWithPresentations extends Product {
 }
 
 // Tabla: orders
-export type OrderStatus = "pending" | "in_system";
+export type OrderStatus = "pending" | "in_system" | "partial" | "rejected" | "cancelled";
 
 export interface Order {
   id: string; // uuid
@@ -47,8 +47,12 @@ export interface Order {
   seller_id: string; // uuid referencia a users (vendedor)
   total: number; // numeric
   date: string; // timestamp
+  legacy_date_only: boolean;
   note?: string;
   status: OrderStatus;
+  discount: number;
+  status_changed_by: string | null;
+  status_changed_at: string | null;
   created_at: string; // timestamp
 }
 

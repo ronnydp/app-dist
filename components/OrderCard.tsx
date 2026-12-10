@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { BrandColors } from '../constants/theme';
 import { useAuth } from '../contexts/AuthContext';
 import { decodeOrderObservation } from '../lib/utils/orderObservation';
+import { orderSaleAmount } from '../lib/utils/orderSales';
 import { OrderWithDetails } from '../types';
 import cardStyles from './ui/cardStyles';
 
@@ -16,7 +17,28 @@ type Props = {
 export default memo(function OrderCard({ item, onPress, onStatusChange }: Props) {
   const { role } = useAuth();
   const isAdmin = role === 'admin';
-  const isInSystem = item.status === 'in_system';
+  const status = {
+    pending: { label: 'Pendiente', icon: 'time-outline' as const, color: '#d97706', background: '#fef3c7' },
+    in_system: { label: 'En Sistema', icon: 'checkmark-circle-outline' as const, color: '#15803d', background: '#dcfce7' },
+    partial: { label: 'Parcial', icon: 'remove-circle-outline' as const, color: '#1d4ed8', background: '#dbeafe' },
+    rejected: { label: 'Rechazado', icon: 'close-circle-outline' as const, color: '#b91c1c', background: '#fee2e2' },
+    cancelled: { label: 'Cancelado', icon: 'ban-outline' as const, color: '#64748b', background: '#e2e8f0' },
+  }[item.status];
+  const badge = (
+    <Pressable
+      style={[styles.pendingBadge, { backgroundColor: status.background }]}
+      onPress={(event) => {
+        event.stopPropagation();
+        onStatusChange?.();
+      }}
+      disabled={!onStatusChange}
+      accessibilityRole={onStatusChange ? 'button' : 'text'}
+      accessibilityLabel={onStatusChange ? `Cambiar estado: ${status.label}` : status.label}
+    >
+      <Ionicons name={status.icon} size={14} color={status.color} />
+      <Text style={[styles.pendingBadgeText, { color: status.color }]}>{status.label}</Text>
+    </Pressable>
+  );
   const decodedObservation = decodeOrderObservation(item.note);
   const lastObservation = decodedObservation.text
     ? decodedObservation.text
@@ -41,26 +63,7 @@ export default memo(function OrderCard({ item, onPress, onStatusChange }: Props)
                 <Text style={{ color: '#64748b', fontSize: 12, fontWeight: '500' }}>
                   {formatOrderDate(item.created_at || item.date)}
                 </Text>
-                {isInSystem ? (
-                  <View style={styles.systemBadge}>
-                    <Ionicons name="checkmark-circle-outline" size={14} color="#15803d" />
-                    <Text style={styles.systemBadgeText}>En Sistema</Text>
-                  </View>
-                ) : (
-                  <Pressable
-                    style={styles.pendingBadge}
-                    onPress={(event) => {
-                      event.stopPropagation();
-                      onStatusChange?.();
-                    }}
-                    disabled={!onStatusChange}
-                    accessibilityRole="button"
-                    accessibilityLabel="Enviar pedido al sistema"
-                  >
-                    <Ionicons name="time-outline" size={14} color="#d97706" />
-                    <Text style={styles.pendingBadgeText}>Pendiente</Text>
-                  </Pressable>
-                )}
+                {badge}
               </View>
             </View>
 
@@ -92,8 +95,8 @@ export default memo(function OrderCard({ item, onPress, onStatusChange }: Props)
             </View>
 
             <View style={cardStyles.headerRight}>
-              <Text>Total:</Text>
-              <Text style={cardStyles.total}>S/ {item.total.toFixed(2)}</Text>
+              <Text>{item.status === 'partial' ? 'Total contabilizado:' : 'Total:'}</Text>
+              <Text style={cardStyles.total}>S/ {(item.status === 'partial' ? orderSaleAmount(item) : item.total).toFixed(2)}</Text>
             </View>
 
             {lastObservation ? (
@@ -113,10 +116,7 @@ export default memo(function OrderCard({ item, onPress, onStatusChange }: Props)
       ) : (
         <View style={styles.compactContent}>
           <View style={styles.compactTopRow}>
-            <View style={isInSystem ? styles.systemBadge : styles.pendingBadge}>
-              <Ionicons name={isInSystem ? 'checkmark-circle-outline' : 'time-outline'} size={14} color={isInSystem ? '#15803d' : '#d97706'} />
-              <Text style={isInSystem ? styles.systemBadgeText : styles.pendingBadgeText}>{isInSystem ? 'En Sistema' : 'Pendiente'}</Text>
-            </View>
+            {badge}
             <View style={styles.orderMeta}>
               <Text style={styles.orderDate}>{formatOrderDate(item.created_at || item.date)}</Text>
               {/* <View style={{ backgroundColor: '#c7eefe', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -138,7 +138,8 @@ export default memo(function OrderCard({ item, onPress, onStatusChange }: Props)
             </View>
 
             <View style={styles.compactSummary}>
-              <Text style={styles.compactTotal}>S/ {item.total.toFixed(2)}</Text>
+              {item.status === 'partial' && <Text style={styles.productCount}>Total contabilizado</Text>}
+              <Text style={styles.compactTotal}>S/ {(item.status === 'partial' ? orderSaleAmount(item) : item.total).toFixed(2)}</Text>
               <Text style={styles.productCount}>{item.products.length} producto{item.products.length !== 1 ? 's' : ''}</Text>
             </View>
             <Ionicons name="chevron-forward" size={20} color={BrandColors.primary} />
@@ -151,6 +152,7 @@ export default memo(function OrderCard({ item, onPress, onStatusChange }: Props)
   return (
     prev.item.id === next.item.id &&
     prev.item.total === next.item.total &&
+    prev.item.discount === next.item.discount &&
     prev.item.note === next.item.note &&
     prev.item.created_at === next.item.created_at &&
     prev.item.customer_phone === next.item.customer_phone &&
@@ -169,6 +171,7 @@ function formatOrderDate(value?: string) {
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,
+    timeZone: 'America/Lima',
   }).format(date);
 }
 
